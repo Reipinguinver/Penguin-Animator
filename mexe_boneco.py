@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, 
     QLabel, QCheckBox, QComboBox, QSpinBox, QColorDialog, QFileDialog, QDialog, QLineEdit, QListWidget,
     QScrollArea, QGridLayout, QMessageBox, QSizePolicy, QFrame, QFormLayout, QDoubleSpinBox, QMenu, QInputDialog, QSplitter, QToolButton, QButtonGroup, QListWidgetItem, QGridLayout, QFrame)
 
-VERSION = "2.6"
+VERSION = "2.7"
 PI = math.pi
 INK = '#14213d'
 rd = math.degrees
@@ -396,7 +396,7 @@ QPushButton#ic:hover { background: #3a3f48; } QPushButton#ic:checked { backgroun
 QPushButton#sec { background: transparent; text-align: left; color: #8f96a1; font-size: 11px; font-weight: 700; padding: 8px 4px; border-radius: 5px; }
 QPushButton#sec:hover { color: #e4e7ec; } QPushButton#sec:checked { background: transparent; color: #aab0ba; }
 QToolButton#lib { background: #2d3138; border: none; border-radius: 9px; color: #c9ced6; font-size: 11px; padding: 6px 2px 4px 2px; }
-QToolButton#lib:hover { background: #3a3f48; color: #ffffff; } QToolButton#lib:pressed { background: #ff7a2f; }
+QToolButton#lib:hover { background: #3a3f48; color: #ffffff; } QToolButton#lib:pressed { background: #ff7a2f; } QToolButton#lib:checked { background: #ff7a2f; color: #ffffff; }
 QToolButton#mini { background: #1c1e22; border-radius: 6px; border: none; } QToolButton#mini:hover { background: #ff7a2f; }
 QLineEdit { background: #17181b; border: 1px solid #32363d; border-radius: 6px; padding: 5px 8px; selection-background-color: #ff7a2f; }
 QLineEdit:focus { border: 1px solid #ff7a2f; }
@@ -698,6 +698,14 @@ class Main(QMainWindow):
             bb = QPushButton(txt); bb.setObjectName(nm); bb.clicked.connect(fn)
             if ic_: bb.setIcon(icon(ic_, UI_ACC if nm else '#c3c8d0'))
             hd.addWidget(bb)
+        for i_ in range(hd.count()):   # todos os controles da linha do tempo com a mesma altura
+            w_ = hd.itemAt(i_).widget()
+            if isinstance(w_, (QPushButton, QSpinBox, QComboBox)): w_.setFixedHeight(32)
+        w.setStyleSheet('QPushButton, QSpinBox, QComboBox { min-height: 32px; max-height: 32px; padding-top: 0px; padding-bottom: 0px; } QSpinBox, QComboBox { padding-left: 6px; padding-right: 6px; border-width: 1px; font-size: 12px; } QSpinBox::up-button, QSpinBox::down-button { width: 14px; height: 13px; } '
+                        'QPushButton#ic { min-height: 32px; max-height: 32px; min-width: 30px; max-width: 30px; padding: 0px; }')
+        for i_ in range(hd.count()):   # campos numéricos e listas: altura exata
+            w_ = hd.itemAt(i_).widget()
+            if isinstance(w_, (QSpinBox, QComboBox)): w_.setFixedHeight(32)
         sc = QScrollArea(); sc.setWidgetResizable(True); s.track = Track(s); sc.setWidget(s.track); v.addWidget(sc, 1)
         return w
 
@@ -1586,6 +1594,11 @@ def save_user_icons():
 def add_user_icon(name, png, cat=USER_CAT):
     nid = max([i['id'] for i in USER_ICONS], default=0) + 1
     USER_ICONS.append({'id': nid, 'name': name[:24] or 'Ícone', 'cat': cat, 'png': png}); save_user_icons(); return nid
+def recolor_png(png, color=ICON_COL):
+    """Pinta um ícone inteiro com uma cor, mantendo o contorno (transparência) da imagem."""
+    src = qimg(png); out = QImage(src.size(), QImage.Format.Format_ARGB32); out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out); p.drawImage(0, 0, src); p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    p.fillRect(out.rect(), QColor(color)); p.end(); return to_b64(out)
 def render_icon(name, size=128):
     """Ícone do sistema como PNG (mesmo traço e cor da interface)."""
     im = QImage(size, size, QImage.Format.Format_ARGB32); im.fill(Qt.GlobalColor.transparent)
@@ -1609,12 +1622,13 @@ class IconPicker(QDialog):
         sc = QScrollArea(); sc.setWidgetResizable(True); s.grid_w = QWidget(); s.grid = QGridLayout(s.grid_w); s.grid.setSpacing(8); sc.setWidget(s.grid_w); body.addWidget(sc, 1)
         bot = QHBoxLayout(); v.addLayout(bot)
         s.lbl = QLabel(); s.lbl.setObjectName('muted'); bot.addWidget(s.lbl, 1)
-        for txt, ic, fn in (('Importar imagem…', 'folder', s.import_img), ('Desenhar…', 'edit', s.draw), ('Excluir', 'trash', s.delete)):
+        for txt, ic, fn in (('Importar imagem', 'folder', s.import_img), ('Desenhar', 'edit', s.draw), ('Excluir', 'trash', s.delete)):
             b = QPushButton(' ' + txt); b.setIcon(icon(ic, ICON_COL, '#ffffff')); b.clicked.connect(fn); bot.addWidget(b)
             if txt == 'Excluir': s.bdel = b
+        s.bcol = QPushButton(' Cor'); s.bcol.setIcon(icon('check', ICON_COL, '#ffffff')); s.bcol.setToolTip('Mudar a cor de um ícone seu'); s.bcol.clicked.connect(s.recolor); bot.addWidget(s.bcol)
         ca = QPushButton('Cancelar'); ca.clicked.connect(s.reject); bot.addWidget(ca)
         s.bok = QPushButton('Usar ícone'); s.bok.setObjectName('go'); s.bok.clicked.connect(s.accept_sel); bot.addWidget(s.bok)
-        s.refresh_cats(); s.bdel.setEnabled(False)
+        s.refresh_cats(); s.bdel.setEnabled(False); s.bcol.setEnabled(False)
     def cat_names(s):
         names = [t for t, _ in ICON_SYS]
         for it in USER_ICONS:
@@ -1638,14 +1652,14 @@ class IconPicker(QDialog):
                 pm = QPixmap.fromImage(qimg(it['png'])).scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 items.append(('u', it['id'], it['name'], QIcon(pm)))
         for i, (kind, key, nm, ic) in enumerate(items):
-            b = QToolButton(); b.setObjectName('lib'); b.setIcon(ic); b.setIconSize(QSize(34, 34)); b.setText(nm[:12]); b.setToolTip(nm)
+            b = QToolButton(); b.setObjectName('lib'); b.setCheckable(True); b.setIcon(ic); b.setIconSize(QSize(34, 34)); b.setText(nm[:12]); b.setToolTip(nm)
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon); b.setFixedSize(92, 78)
             b.setProperty('ik', '%s:%s' % (kind, key)); b.clicked.connect(lambda _=0, k=kind, kk=key: s.select(k, kk))
             s.grid.addWidget(b, i // 4, i % 4)
         s.grid.setRowStretch(len(items) // 4 + 1, 1); s.grid.setColumnStretch(4, 1)
-        s.sel = None; s.bdel.setEnabled(False); s.lbl.setText('%d ícone(s) em "%s"' % (len(items), cat))
+        s.sel = None; s.bdel.setEnabled(False); s.bcol.setEnabled(False); s.lbl.setText('%d ícone(s) em "%s"' % (len(items), cat))
     def select(s, kind, key):
-        s.sel = (kind, key); s.bdel.setEnabled(kind == 'u'); tag = '%s:%s' % (kind, key)
+        s.sel = (kind, key); s.bdel.setEnabled(kind == 'u'); s.bcol.setEnabled(kind == 'u'); tag = '%s:%s' % (kind, key)
         for b in s.grid_w.findChildren(QToolButton): b.setChecked(b.property('ik') == tag)
     def accept_sel(s):
         if not s.sel: return
@@ -1661,15 +1675,21 @@ class IconPicker(QDialog):
         im = QImage(path)
         if im.isNull(): QMessageBox.warning(s, 'Ícones', 'Não foi possível abrir essa imagem.'); return
         side = min(im.width(), im.height()); cut = im.copy((im.width() - side) // 2, (im.height() - side) // 2, side, side)
-        png = to_b64(cut.scaled(128, 128, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        png = recolor_png(to_b64(cut.scaled(128, 128, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)))
         name, ok = QInputDialog.getText(s, 'Nome do ícone', 'Nome:', text=os.path.splitext(os.path.basename(path))[0][:24])
         if ok: add_user_icon(name.strip() or 'Ícone', png); s.refresh_cats(USER_CAT)
     def draw(s):
         d = Pad(s)
         if d.exec() and d.out is not None:
-            png = to_b64(d.out.scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            png = recolor_png(to_b64(d.out.scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)))
             name, ok = QInputDialog.getText(s, 'Salvar ícone', 'Nome do ícone:', text='Meu ícone')
             if ok: add_user_icon(name.strip() or 'Meu ícone', png); s.refresh_cats(USER_CAT)
+    def recolor(s):
+        if not s.sel or s.sel[0] != 'u': return
+        c = QColorDialog.getColor(QColor(ICON_COL), s, 'Cor do ícone')
+        if not c.isValid(): return
+        it = next((i for i in USER_ICONS if i['id'] == s.sel[1]), None)
+        if it: it['png'] = recolor_png(it['png'], c.name()); save_user_icons(); s.fill()
     def delete(s):
         if not s.sel or s.sel[0] != 'u': return
         if QMessageBox.question(s, 'Excluir ícone', 'Excluir este ícone da sua biblioteca?') != QMessageBox.StandardButton.Yes: return
@@ -1694,10 +1714,9 @@ class CharEditor(QDialog):
         s.ename = QLineEdit(name); s.ename.setMaxLength(16); r.addLayout(s.row('Nome', s.ename))
         s.icon = None if s.new else CH[cid].get('icon')
         ri = QHBoxLayout(); ri.setSpacing(6); lic = QLabel('Ícone'); lic.setObjectName('muted'); ri.addWidget(lic)
-        s.ibtn_ = QPushButton(' Escolher…'); s.ibtn_.setIcon(icon('folder')); s.ibtn_.setToolTip('Escolher um ícone da biblioteca ou importar uma imagem'); s.ibtn_.clicked.connect(s.pick_icon)
-        s.ibtn_d = QPushButton(' Desenhar…'); s.ibtn_d.setIcon(icon('edit')); s.ibtn_d.setToolTip('Desenhar um ícone e salvá-lo na biblioteca'); s.ibtn_d.clicked.connect(s.draw_icon)
+        s.ibtn_ = QPushButton(' Escolher'); s.ibtn_.setIcon(icon('folder')); s.ibtn_.setToolTip('Escolher um ícone da biblioteca ou importar uma imagem'); s.ibtn_.clicked.connect(s.pick_icon)
         s.ibtn_x = QPushButton(); s.ibtn_x.setObjectName('ic'); s.ibtn_x.setIcon(icon('x')); s.ibtn_x.setToolTip('Usar o ícone padrão'); s.ibtn_x.clicked.connect(s.clear_icon)
-        for w_ in (s.ibtn_, s.ibtn_d, s.ibtn_x): ri.addWidget(w_)
+        for w_ in (s.ibtn_, s.ibtn_x): ri.addWidget(w_)
         ri.addStretch(1); r.addLayout(ri)
         if s.new:
             s.etpl = QComboBox(); [s.etpl.addItem(a, b) for a, b in (('Humanoide', 'hum'), ('Quadrúpede', 'quad'), ('Só um osso', 'vazio'))]
