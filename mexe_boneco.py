@@ -1,12 +1,12 @@
 """Mexe-Boneco: editor de animação 2D com bonecos articulados (PySide6)."""
 import sys, os, json, math, base64, copy, time, subprocess
-from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, QSize
+from PySide6.QtCore import Qt, QPointF, QRect, QRectF, QTimer, QSize
 from PySide6.QtGui import (QPainter, QColor, QPen, QPolygonF, QPainterPath, QImage, QFont, QAction, QPalette, QFontMetrics, QTransform, QLinearGradient, QBrush, QPixmap, QIcon)
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QSlider,
     QLabel, QCheckBox, QComboBox, QSpinBox, QColorDialog, QFileDialog, QDialog, QLineEdit, QListWidget,
-    QScrollArea, QGridLayout, QMessageBox, QSizePolicy, QFrame, QFormLayout, QDoubleSpinBox, QMenu, QInputDialog, QSplitter, QToolButton)
+    QScrollArea, QGridLayout, QMessageBox, QSizePolicy, QFrame, QFormLayout, QDoubleSpinBox, QMenu, QInputDialog, QSplitter, QToolButton, QButtonGroup, QListWidgetItem, QGridLayout, QFrame)
 
-VERSION = "2.3"
+VERSION = "2.5"
 PI = math.pi
 INK = '#14213d'
 rd = math.degrees
@@ -82,10 +82,16 @@ def clean_char(d):
                                r0=num(x.get('r0'), -20, 20, 0.0), flip=bool(x.get('flip')), ox=num(x.get('ox'), -2000, 2000, 0.0), oy=num(x.get('oy'), -2000, 2000, 0.0))
             else: part['sh'] = 'linha'
         out.append(part)
-    return {'name': str(d.get('name') or 'Personagem')[:16], 'parts': out}
+    res = {'name': str(d.get('name') or 'Personagem')[:16], 'parts': out}
+    ic = d.get('icon')
+    if isinstance(ic, str) and len(ic) < 400000:
+        try:
+            if not QImage.fromData(base64.b64decode(ic)).isNull(): res['icon'] = ic
+        except ValueError: pass
+    return res
 
 
-def char_norm(c): return json.dumps(clean_char({'formato': 'mexe-personagem', 'name': c['name'], 'parts': c['parts']}), sort_keys=True)
+def char_norm(c): return json.dumps(clean_char({'formato': 'mexe-personagem', 'name': c['name'], 'parts': c['parts'], 'icon': c.get('icon')}), sort_keys=True)
 def char_json(c):
     d = json.loads(char_norm(c)); d.update(formato='mexe-personagem', v=1); return json.dumps(d)
 
@@ -456,6 +462,9 @@ def draw_icon(p, n):
     elif n == 'zout': C_(11, 11, 6); L(16, 16, 20, 20); L(8, 11, 14, 11)
     elif n == 'cd': path((7, 10), (12, 15), (17, 10))
     elif n == 'cr': path((10, 7), (15, 12), (10, 17))
+    elif n == 'eraser': path((4, 16), (12, 6), (20, 12), (12, 20), close=True); L(9, 19, 19, 19)
+    elif n == 'bucket': path((5, 11), (11, 5), (18, 12), (12, 18), close=True); C_(19.5, 18, 2)
+    elif n == 'dropper': R_(15, 3, 6, 4, 1.5); L(15, 7, 8, 14); C_(6.5, 17.5, 3)
     elif n == 'scene': path((3, 19), (9, 9), (13, 15), (16, 11), (21, 19), close=True); C_(17, 6, 2)
     else: C_(12, 12, 8)
 
@@ -734,6 +743,12 @@ class Main(QMainWindow):
         for act, name in ((s.act_left, 'left'), (s.act_right, 'right'), (s.act_tl, 'tl')): act.triggered.connect(lambda on, n=name: s.set_panel(n, on)); v.addAction(act)
         v.addSeparator(); r = QAction('Restaurar disposição original', s); r.triggered.connect(lambda: s.default_layout()); v.addAction(r)
 
+    def char_icon(s, k):
+        """Ícone próprio do personagem (se tiver), pronto para a biblioteca."""
+        if not is_cu(k) or not CH.get(int(k[1:]), {}).get('icon'): return None
+        pm = QPixmap.fromImage(qimg(CH[int(k[1:])]['icon']))
+        return QIcon(pm.scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)) if not pm.isNull() else None
+
     def rebuild_lib(s):
         while s.lib.count():
             w = s.lib.takeAt(0).widget()
@@ -744,7 +759,7 @@ class Main(QMainWindow):
             sec = Section(title); g = QGridLayout(); g.setSpacing(6); sec.lay.addLayout(g)
             for i, k in enumerate(kinds):
                 cell = QWidget(); cg = QGridLayout(cell); cg.setContentsMargins(0, 0, 0, 0); nm = kind_name(k)
-                b = QToolButton(); b.setObjectName('lib'); b.setText({'balao': 'Balão'}.get(k, nm if len(nm) <= 10 else nm[:9] + '…')); b.setIcon(icon('boneco' if is_cu(k) else k))
+                b = QToolButton(); b.setObjectName('lib'); b.setText({'balao': 'Balão'}.get(k, nm if len(nm) <= 10 else nm[:9] + '…')); b.setIcon(s.char_icon(k) or icon('boneco' if is_cu(k) else k))
                 b.setIconSize(QSize(26, 26)); b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon); b.setFixedSize(62, 60); b.setToolTip('Adicionar "%s" à cena' % nm)
                 b.clicked.connect(lambda _=0, kk=k: s.add_obj(kk)); cg.addWidget(b, 0, 0)
                 if is_cu(k):
@@ -1140,10 +1155,10 @@ class Main(QMainWindow):
         s.stop()
         idmap = {}
         for c in d.get('chars', []):  # personagens do projeto: reaproveita iguais e renumera os que conflitam
-            try: cc = clean_char({'formato': 'mexe-personagem', 'name': c.get('name'), 'parts': c.get('parts')})
+            try: cc = clean_char({'formato': 'mexe-personagem', 'name': c.get('name'), 'parts': c.get('parts'), 'icon': c.get('icon')})
             except ValueError: continue
             same = next((i for i, v in CH.items() if char_norm(v) == json.dumps(cc, sort_keys=True)), None)
-            if same is None: same = max(CH, default=0) + 1; CH[same] = {'id': same, 'name': cc['name'], 'parts': cc['parts']}
+            if same is None: same = max(CH, default=0) + 1; CH[same] = {'id': same, 'name': cc['name'], 'parts': cc['parts'], **({'icon': cc['icon']} if 'icon' in cc else {})}
             idmap[c['id']] = same
         for o in d['objs']:
             if is_cu(o['k']): o['k'] = 'c%d' % idmap.get(int(o['k'][1:]), -1)
@@ -1205,7 +1220,7 @@ class Main(QMainWindow):
             with open(path, encoding='utf-8') as f: c = clean_char(json.load(f))
         except (OSError, ValueError) as ex:
             QMessageBox.warning(s, 'Importar personagem', 'Não foi possível importar:\n%s' % ex); return None
-        cid = max(CH, default=0) + 1; CH[cid] = {'id': cid, 'name': c['name'], 'parts': c['parts']}
+        cid = max(CH, default=0) + 1; CH[cid] = {'id': cid, 'name': c['name'], 'parts': c['parts'], **({'icon': c['icon']} if 'icon' in c else {})}
         save_chars(); s.rebuild_lib(); s.add_obj('c%d' % cid); return cid
 
     def open_editor(s, cid):
@@ -1303,50 +1318,233 @@ class EdCanvas(QWidget):
         ed = s.ed; f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15; mp = e.position(); ed.zoom_at(mp.x(), mp.y(), f)
 
 
+def arr_of(img):
+    """Vista numpy (linhas, colunas, BGRA) de um QImage ARGB32 (somente leitura)."""
+    import numpy as np
+    h, w = img.height(), img.width()
+    return np.frombuffer(img.constBits(), np.uint8).reshape(h, img.bytesPerLine() // 4, 4)[:, :w]
+
+
+class Layer:
+    def __init__(s, name, img, vis=True): s.name, s.img, s.vis = name, img, vis
+
+
 class PadCanvas(QWidget):
-    def __init__(s, pad): super().__init__(); s.pad = pad; s.setFixedSize(320, 320); s.last = None
+    """Área de desenho com câmera livre: arraste com o botão do meio/direito (ou Espaço + esquerdo) e use a roda para zoom."""
+    W = 640
+    def __init__(s, pad):
+        super().__init__(); s.pad = pad; s.setMinimumSize(360, 360); s.setMouseTracking(True)
+        s.last = s.prev = s.pan = s.hover = None; s.setCursor(Qt.CursorShape.CrossCursor)
+    def to_img(s, pos):
+        p = s.pad; return QPointF((pos.x() - s.width() / 2) / p.z + p.cx, (pos.y() - s.height() / 2) / p.z + p.cy)
+    def to_wid(s, x, y):
+        p = s.pad; return QPointF(s.width() / 2 + (x - p.cx) * p.z, s.height() / 2 + (y - p.cy) * p.z)
     def paintEvent(s, e):
-        p = QPainter(s); p.setRenderHints(RH.SmoothPixmapTransform)
-        for i in range(16):
-            for j in range(16): p.fillRect(i * 20, j * 20, 20, 20, QColor('#e8edf3' if (i + j) % 2 else '#ffffff'))
-        p.drawImage(QRectF(0, 0, 320, 320), s.pad.img)
-    def seg(s, a, b):
-        pad = s.pad; p = QPainter(pad.img); p.setRenderHint(RH.Antialiasing)
-        if pad.eraser: p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p = QPainter(s); p.setRenderHints(RH.SmoothPixmapTransform); p.fillRect(s.rect(), QColor('#101114'))
+        r = QRectF(s.to_wid(0, 0), s.to_wid(s.W, s.W))
+        pat = QPixmap(16, 16); pat.fill(QColor('#ffffff')); q = QPainter(pat); q.fillRect(0, 0, 8, 8, QColor('#e3e7ec')); q.fillRect(8, 8, 8, 8, QColor('#e3e7ec')); q.end()
+        p.fillRect(r, QBrush(pat)); p.drawImage(r, s.pad.composite())
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawRect(r)
+        if s.hover is not None and s.pad.tool in ('pen', 'eraser'):
+            c = s.to_wid(s.hover.x(), s.hover.y()); rad = s.pad.size.value() * s.pad.z
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1)); p.drawEllipse(c, rad, rad)
+    def stroke(s, a, b, c=None):
+        pad = s.pad; img = pad.layers[pad.cur].img; p = QPainter(img); p.setRenderHint(RH.Antialiasing)
+        erase = pad.tool == 'eraser'
+        if erase: p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
         p.setPen(QPen(QColor(pad.color), pad.size.value() * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.drawLine(a, b); p.end()
-        r = QRectF(a, b).normalized().adjusted(-pad.size.value(), -pad.size.value(), pad.size.value(), pad.size.value())
-        pad.bb = r if pad.bb is None else pad.bb.united(r); s.update()
-    def mousePressEvent(s, e): s.last = e.position() * 2; s.seg(s.last, s.last)
+        if c is None: p.drawLine(a, b)
+        else: pp = QPainterPath((a + b) * 0.5); pp.quadTo(b, (b + c) * 0.5); p.drawPath(pp)
+        p.end(); pad.dirty = True; s.update()
+    def mousePressEvent(s, e):
+        pad = s.pad; pos = e.position()
+        if e.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton) or (pad.space and e.button() == Qt.MouseButton.LeftButton):
+            s.pan = (pos.x(), pos.y(), pad.cx, pad.cy); s.setCursor(Qt.CursorShape.ClosedHandCursor); return
+        if e.button() != Qt.MouseButton.LeftButton: return
+        pt = s.to_img(pos)
+        if pad.tool in ('pen', 'eraser'):
+            pad.snap(); s.last = pt; s.prev = None; s.stroke(pt, pt)
+        elif pad.tool == 'bucket':
+            pad.snap(); pad.fill_at(pt); s.update()
+        elif pad.tool == 'pick':
+            pad.pick_at(pt)
     def mouseMoveEvent(s, e):
-        if s.last is not None: n = e.position() * 2; s.seg(s.last, n); s.last = n
-    def mouseReleaseEvent(s, e): s.last = None
+        pad = s.pad; pos = e.position()
+        if s.pan:
+            pad.cx = s.pan[2] - (pos.x() - s.pan[0]) / pad.z; pad.cy = s.pan[3] - (pos.y() - s.pan[1]) / pad.z; s.update(); return
+        pt = s.to_img(pos)
+        if s.last is not None:
+            if math.hypot(pt.x() - s.last.x(), pt.y() - s.last.y()) < .5: return
+            if s.prev is None: s.stroke(s.last, pt)
+            else: s.stroke(s.prev, s.last, pt)
+            s.prev = s.last; s.last = pt
+        s.hover = pt; s.update()
+    def mouseReleaseEvent(s, e):
+        if s.pan: s.pan = None; s.setCursor(Qt.CursorShape.CrossCursor)
+        if s.last is not None and s.prev is not None: s.stroke(s.prev, s.last, s.last)
+        s.last = s.prev = None
+    def leaveEvent(s, e): s.hover = None; s.update()
+    def wheelEvent(s, e):
+        s.pad.zoom_at(e.position(), 1.15 if e.angleDelta().y() > 0 else 1 / 1.15, s)
 
 
 class Pad(QDialog):
+    """Editor de desenho com camadas, pincel, borracha, balde de tinta, conta-gotas, câmera livre e desfazer."""
+    HINTS = {'pen': 'Pincel: arraste para pintar na camada selecionada.',
+             'eraser': 'Borracha: apaga a camada selecionada.',
+             'bucket': 'Balde: preenche a área da cor clicada (olha tudo que está visível) na camada selecionada. A tolerância aceita cores parecidas.',
+             'pick': 'Conta-gotas: clique em uma cor do desenho para usá-la no pincel e no balde.'}
     def __init__(s, parent, src=None):
-        super().__init__(parent); s.setWindowTitle('Desenhar parte'); s.img = QImage(640, 640, QImage.Format.Format_ARGB32_Premultiplied)
-        s.img.fill(Qt.GlobalColor.transparent); s.bb = None; s.eraser = False; s.color = '#14213d'; s.out = None
+        super().__init__(parent); s.setWindowTitle('Desenhar'); s.resize(1000, 660); s.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        s.color, s.tool, s.space, s.out = '#14213d', 'pen', False, None
+        s.cx = s.cy = 320.0; s.z = .75; s.hist = []; s.dirty = True; s._comp = None; s.layers = []; s.cur = 0
+        base = QImage(640, 640, QImage.Format.Format_ARGB32); base.fill(Qt.GlobalColor.transparent)
         if src:
-            im = qimg(src); k = min(640 / im.width(), 640 / im.height()); w, h = im.width() * k, im.height() * k
-            p = QPainter(s.img); p.setRenderHint(RH.SmoothPixmapTransform); r = QRectF((640 - w) / 2, (640 - h) / 2, w, h); p.drawImage(r, im); p.end(); s.bb = r
-        v = QVBoxLayout(s); s.cv = PadCanvas(s); v.addWidget(s.cv, 0, Qt.AlignmentFlag.AlignCenter)
-        r = QHBoxLayout(); v.addLayout(r)
-        bc = QPushButton('Cor'); bc.clicked.connect(s.pick); r.addWidget(bc)
-        s.size = QSlider(Qt.Orientation.Horizontal); s.size.setRange(2, 40); s.size.setValue(8); r.addWidget(s.size, 1)
-        s.be = QPushButton('Borracha'); s.be.clicked.connect(s.toggle); r.addWidget(s.be)
-        bx = QPushButton('Limpar'); bx.clicked.connect(s.clear); r.addWidget(bx)
-        r2 = QHBoxLayout(); v.addLayout(r2); ok = QPushButton('Usar desenho'); ok.setObjectName('go'); ok.clicked.connect(s.use); r2.addWidget(ok)
-        ca = QPushButton('Cancelar'); ca.clicked.connect(s.reject); r2.addWidget(ca)
-    def pick(s):
+            im = qimg(src)
+            if not im.isNull():
+                k = min(640 / im.width(), 640 / im.height()); w, h = im.width() * k, im.height() * k
+                p = QPainter(base); p.setRenderHint(RH.SmoothPixmapTransform); p.drawImage(QRectF((640 - w) / 2, (640 - h) / 2, w, h), im); p.end()
+            s.layers.append(Layer('Imagem', base))
+        else: s.layers.append(Layer('Camada 1', base))
+        v = QVBoxLayout(s)
+        # barra de ferramentas
+        tb = QHBoxLayout(); tb.setSpacing(6); v.addLayout(tb); s.grp = QButtonGroup(s); s.grp.setExclusive(True); s.tbtns = {}
+        for name, ic, tip in (('pen', 'edit', 'Pincel'), ('eraser', 'eraser', 'Borracha'), ('bucket', 'bucket', 'Balde de tinta'), ('pick', 'dropper', 'Conta-gotas (copia a cor de um ponto)')):
+            b = QPushButton(); b.setObjectName('ic'); b.setCheckable(True); b.setIcon(icon(ic)); b.setIconSize(QSize(18, 18)); b.setFixedSize(34, 30); b.setToolTip(tip)
+            b.clicked.connect(lambda _=0, n=name: s.set_tool(n)); s.grp.addButton(b); tb.addWidget(b); s.tbtns[name] = b
+        f = QFrame(); f.setObjectName('vl'); f.setFixedHeight(22); tb.addWidget(f)
+        s.bcol = QPushButton('Cor'); s.bcol.clicked.connect(s.pick_color); s.bcol.setFixedWidth(64); tb.addWidget(s.bcol)
+        lt = QLabel('Espessura'); lt.setObjectName('muted'); tb.addWidget(lt)
+        s.size = QSlider(Qt.Orientation.Horizontal); s.size.setRange(1, 40); s.size.setValue(8); s.size.setFixedWidth(120); tb.addWidget(s.size)
+        lo = QLabel('Tolerância'); lo.setObjectName('muted'); tb.addWidget(lo)
+        s.tol = QSlider(Qt.Orientation.Horizontal); s.tol.setRange(0, 100); s.tol.setValue(12); s.tol.setFixedWidth(90); s.tol.setToolTip('Quanto a cor pode variar para o balde preencher'); tb.addWidget(s.tol)
+        tb.addStretch(1)
+        for txt, fn, tip in (('−', lambda: s.zoom_by(1 / 1.25), 'Afastar'), ('+', lambda: s.zoom_by(1.25), 'Aproximar'), ('Enquadrar', s.fit_view, 'Mostrar a área inteira'),
+                             ('Desfazer', s.undo, 'Desfazer (Ctrl+Z)'), ('Limpar camada', s.clear_layer, 'Apaga a camada selecionada')):
+            bb = QPushButton(txt); bb.setToolTip(tip); bb.clicked.connect(fn); tb.addWidget(bb)
+        # meio: palco + camadas
+        mid = QHBoxLayout(); v.addLayout(mid, 1); s.cv = PadCanvas(s); mid.addWidget(s.cv, 1)
+        side = QWidget(); side.setFixedWidth(210); sv = QVBoxLayout(side); sv.setContentsMargins(0, 0, 0, 0)
+        lc = QLabel('CAMADAS'); lc.setObjectName('ph'); sv.addWidget(lc)
+        s.lst = QListWidget(); s.lst.itemChanged.connect(s.on_item); s.lst.currentRowChanged.connect(s.on_row); sv.addWidget(s.lst, 1)
+        g = QGridLayout(); g.setSpacing(4); sv.addLayout(g)
+        for i, (txt, fn, tip) in enumerate((('+ Nova', s.add_layer, 'Nova camada acima da selecionada'), ('Duplicar', s.dup_layer, 'Duplicar a camada'),
+                                            ('Remover', s.del_layer, 'Remover a camada'), ('↑', lambda: s.move_layer(1), 'Subir a camada'), ('↓', lambda: s.move_layer(-1), 'Descer a camada'))):
+            bb = QPushButton(txt); bb.setToolTip(tip); bb.clicked.connect(fn); g.addWidget(bb, i // 2, i % 2)
+        mid.addWidget(side)
+        # rodapé
+        bot = QHBoxLayout(); v.addLayout(bot); s.hint = QLabel(); s.hint.setObjectName('muted'); s.hint.setWordWrap(True); bot.addWidget(s.hint, 1)
+        ca = QPushButton('Cancelar'); ca.clicked.connect(s.reject); bot.addWidget(ca)
+        ok = QPushButton('Usar desenho'); ok.setObjectName('go'); ok.clicked.connect(s.use); bot.addWidget(ok)
+        s.set_tool('pen'); s.set_color(s.color); s.refresh_layers()
+    def showEvent(s, e):
+        super().showEvent(e); QTimer.singleShot(0, s.fit_view); s.setFocus()
+
+    # ---- câmera livre ----
+    def fit_view(s):
+        s.z = max(.2, min(s.cv.width() - 24, s.cv.height() - 24) / 640); s.cx = s.cy = 320.0; s.cv.update()
+    def zoom_by(s, f):
+        s.zoom_at(QPointF(s.cv.width() / 2, s.cv.height() / 2), f, s.cv)
+    def zoom_at(s, pos, f, cv):
+        before = cv.to_img(pos); s.z = max(.2, min(6.0, s.z * f))
+        dx, dy = pos.x() - cv.width() / 2, pos.y() - cv.height() / 2
+        s.cx = before.x() - dx / s.z; s.cy = before.y() - dy / s.z; cv.update()
+
+    # ---- camadas e composição ----
+    def composite(s):
+        if s._comp is None or s.dirty:
+            c = QImage(640, 640, QImage.Format.Format_ARGB32); c.fill(Qt.GlobalColor.transparent); p = QPainter(c)
+            for l in s.layers:
+                if l.vis: p.drawImage(0, 0, l.img)
+            p.end(); s._comp = c; s.dirty = False
+        return s._comp
+    def snap(s):
+        s.hist.append((s.cur, [(l.name, l.vis, l.img.copy()) for l in s.layers]))
+        if len(s.hist) > 30: s.hist.pop(0)
+    def undo(s):
+        if not s.hist: return
+        s.cur, st = s.hist.pop(); s.layers = [Layer(n, im, v) for n, v, im in st]; s.cur = min(s.cur, len(s.layers) - 1)
+        s.dirty = True; s.refresh_layers(); s.cv.update()
+    def refresh_layers(s):
+        s.lst.blockSignals(True); s.lst.clear()
+        for i in reversed(range(len(s.layers))):
+            l = s.layers[i]; it = QListWidgetItem(l.name)
+            it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEditable)
+            it.setCheckState(Qt.CheckState.Checked if l.vis else Qt.CheckState.Unchecked); it.setData(Qt.ItemDataRole.UserRole, i); s.lst.addItem(it)
+        s.lst.setCurrentRow(len(s.layers) - 1 - s.cur); s.lst.blockSignals(False)
+    def on_item(s, it):
+        i = it.data(Qt.ItemDataRole.UserRole)
+        if i is None or i >= len(s.layers): return
+        l = s.layers[i]; l.name = it.text().strip() or l.name; l.vis = it.checkState() == Qt.CheckState.Checked
+        s.dirty = True; s.cv.update()
+    def on_row(s, row):
+        if 0 <= row < len(s.layers): s.cur = len(s.layers) - 1 - row; s.cv.update()
+    def add_layer(s):
+        s.snap(); blank = QImage(640, 640, QImage.Format.Format_ARGB32); blank.fill(Qt.GlobalColor.transparent)
+        s.layers.insert(s.cur + 1, Layer('Camada %d' % (len(s.layers) + 1), blank)); s.cur += 1; s.dirty = True; s.refresh_layers(); s.cv.update()
+    def dup_layer(s):
+        s.snap(); l = s.layers[s.cur]; s.layers.insert(s.cur + 1, Layer(l.name + ' cópia', l.img.copy(), l.vis)); s.cur += 1; s.dirty = True; s.refresh_layers(); s.cv.update()
+    def del_layer(s):
+        if len(s.layers) <= 1: return
+        s.snap(); del s.layers[s.cur]; s.cur = min(s.cur, len(s.layers) - 1); s.dirty = True; s.refresh_layers(); s.cv.update()
+    def move_layer(s, d):
+        j = s.cur + d
+        if not 0 <= j < len(s.layers): return
+        s.snap(); s.layers[s.cur], s.layers[j] = s.layers[j], s.layers[s.cur]; s.cur = j; s.dirty = True; s.refresh_layers(); s.cv.update()
+    def clear_layer(s):
+        s.snap(); s.layers[s.cur].img.fill(Qt.GlobalColor.transparent); s.dirty = True; s.cv.update()
+
+    # ---- ferramentas ----
+    def set_tool(s, name):
+        s.tool = name; s.tbtns[name].setChecked(True); s.hint.setText(s.HINTS[name]); s.cv.hover = None; s.cv.update()
+    def set_color(s, c):
+        s.color = c; s.bcol.setStyleSheet('background:%s; color:%s; border-radius:8px;' % (c, '#ffffff' if QColor(c).lightness() < 140 else '#14213d'))
+    def pick_color(s):
         c = QColorDialog.getColor(QColor(s.color), s)
-        if c.isValid(): s.color = c.name()
-    def toggle(s): s.eraser = not s.eraser; s.be.setText('Pincel' if s.eraser else 'Borracha')
-    def clear(s): s.img.fill(Qt.GlobalColor.transparent); s.bb = None; s.cv.update()
+        if c.isValid(): s.set_color(c.name())
+    def fill_at(s, pt):
+        """Balde: preenche a região conectada da cor clicada, usando a imagem visível como referência."""
+        import numpy as np
+        x, y = int(pt.x()), int(pt.y()); W = 640
+        if not (0 <= x < W and 0 <= y < W): return
+        comp = s.composite(); arr = arr_of(comp)
+        seed = arr[y, x].astype(np.int16)
+        t = int(s.tol.value() * 2.55)
+        match = np.all(np.abs(arr.astype(np.int16) - seed) <= t, axis=2)
+        flat = match.ravel().tolist(); vis = bytearray(W * W); stack = [y * W + x]; region = []
+        while stack:
+            i = stack.pop()
+            if vis[i] or not flat[i]: continue
+            vis[i] = 1; region.append(i); c = i % W
+            if c: stack.append(i - 1)
+            if c < W - 1: stack.append(i + 1)
+            if i >= W: stack.append(i - W)
+            if i < W * (W - 1): stack.append(i + W)
+        if not region: return
+        m = np.zeros(W * W, bool); m[region] = True; m = m.reshape(W, W)
+        col = QColor(s.color); out = np.zeros((W, W, 4), np.uint8)
+        out[m] = [col.blue(), col.green(), col.red(), 255]
+        qi = QImage(out.tobytes(), W, W, W * 4, QImage.Format.Format_ARGB32).copy()
+        p = QPainter(s.layers[s.cur].img); p.drawImage(0, 0, qi); p.end(); s.dirty = True
+    def pick_at(s, pt):
+        x, y = int(pt.x()), int(pt.y())
+        if not (0 <= x < 640 and 0 <= y < 640): return
+        c = s.composite().pixelColor(x, y)
+        if c.alpha() == 0: return
+        s.set_color(c.name()); s.set_tool('pen')
+
+    def keyPressEvent(s, e):
+        if e.key() == Qt.Key.Key_Space and not e.isAutoRepeat(): s.space = True; s.cv.setCursor(Qt.CursorShape.OpenHandCursor)
+        elif e.key() == Qt.Key.Key_Z and e.modifiers() & Qt.KeyboardModifier.ControlModifier: s.undo()
+        else: super().keyPressEvent(e)
+    def keyReleaseEvent(s, e):
+        if e.key() == Qt.Key.Key_Space and not e.isAutoRepeat(): s.space = False; s.cv.setCursor(Qt.CursorShape.CrossCursor)
+        else: super().keyReleaseEvent(e)
     def use(s):
-        if s.bb is not None:
-            r = s.bb.toAlignedRect().intersected(s.img.rect())
-            if r.width() > 1 and r.height() > 1: s.out = s.img.convertToFormat(QImage.Format.Format_ARGB32).copy(r)
+        """Devolve a imagem visível recortada à área com conteúdo (mesmo formato de antes)."""
+        import numpy as np
+        comp = s.composite(); ys, xs = np.nonzero(arr_of(comp)[:, :, 3])
+        if xs.size: s.out = comp.copy(QRect(int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)))
         s.accept()
 
 
@@ -1372,6 +1570,10 @@ class CharEditor(QDialog):
         s.pl = QListWidget(); s.pl.setMaximumHeight(210); s.pl.currentRowChanged.connect(s.on_row); r.addWidget(s.pl)
         r.addLayout(s.btns((('+ Parte', s.add), ('Espelhar', s.mirror), ('Remover', s.remove))))
         r.addLayout(s.btns((('📁 Imagem do computador', s.import_img), ('✏️ Desenhar', s.draw_new))))
+        ri = QHBoxLayout(); ri.addWidget(QLabel('Ícone na biblioteca')); s.ibtn_ = QPushButton('Escolher imagem…'); s.ibtn_.clicked.connect(s.pick_icon)
+        s.ibtn_d = QPushButton('Desenhar…'); s.ibtn_d.clicked.connect(s.draw_icon); s.ibtn_x = QPushButton('Padrão'); s.ibtn_x.clicked.connect(s.clear_icon)
+        for w_ in (s.ibtn_, s.ibtn_d, s.ibtn_x): ri.addWidget(w_)
+        r.addLayout(ri); s.icon = None if s.new else CH[cid].get('icon')
         s.msg = QLabel(); s.msg.setWordWrap(True); r.addWidget(s.msg)
         s.pp = QWidget(); pv = QVBoxLayout(s.pp); pv.setContentsMargins(0, 0, 0, 0); r.addWidget(s.pp)
         s.fn = QLineEdit(); s.fn.setMaxLength(20); s.fn.textEdited.connect(lambda t: s.setp('n', t, True)); pv.addLayout(s.row('Nome da parte', s.fn))
@@ -1488,6 +1690,19 @@ class CharEditor(QDialog):
     def on_off(s, k, v):
         p = s.part(s.ksel)
         if p and not s.busy: p[k] = v; s.cv.update()
+    def set_icon_from(s, im):
+        """Guarda o ícone como PNG quadrado de 128 px (recorte centralizado)."""
+        if im.isNull(): s.msg.setText('Não foi possível usar essa imagem como ícone.'); return
+        side = min(im.width(), im.height()); cut = im.copy((im.width() - side) // 2, (im.height() - side) // 2, side, side)
+        s.icon = to_b64(cut.scaled(128, 128, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        s.msg.setText('Ícone definido. Ele aparece na biblioteca depois de salvar.')
+    def pick_icon(s):
+        path = QFileDialog.getOpenFileName(s, 'Ícone do personagem', '', 'Imagens (*.png *.jpg *.jpeg *.bmp *.webp)')[0]
+        if path: s.set_icon_from(QImage(path))
+    def draw_icon(s):
+        d = Pad(s)
+        if d.exec() and d.out is not None: s.set_icon_from(d.out)
+    def clear_icon(s): s.icon = None; s.msg.setText('Voltará ao ícone padrão ao salvar.')
     def pick_col(s):
         p = s.part(s.ksel); c = QColorDialog.getColor(QColor(p['c']), s)
         if c.isValid(): p['c'] = c.name(); s.load_props(); s.cv.update()
@@ -1604,9 +1819,11 @@ class CharEditor(QDialog):
         if not s.parts: s.msg.setText('Adicione pelo menos uma parte antes de salvar.'); return
         name = s.ename.text().strip() or 'Meu personagem'
         if s.new:
-            cid = max(CH, default=0) + 1; CH[cid] = {'id': cid, 'name': name, 'parts': s.parts}; old = None
+            cid = max(CH, default=0) + 1; CH[cid] = {'id': cid, 'name': name, 'parts': s.parts, **({'icon': s.icon} if s.icon else {})}; old = None
         else:
             cid = s.cid; old = {x['id']: x['ang'] for x in CH[cid]['parts']}; CH[cid]['name'] = name; CH[cid]['parts'] = s.parts
+            if s.icon: CH[cid]['icon'] = s.icon
+            else: CH[cid].pop('icon', None)
         s.accept(); s.app.after_char(cid, old, s.new)
     def delete(s):
         if not s.arm: s.arm = True; s.bdel.setText('Clique de novo'); return
