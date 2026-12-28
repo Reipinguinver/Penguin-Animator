@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, 
     QLabel, QCheckBox, QComboBox, QSpinBox, QColorDialog, QFileDialog, QDialog, QLineEdit, QListWidget,
     QScrollArea, QGridLayout, QMessageBox, QSizePolicy, QFrame, QFormLayout, QDoubleSpinBox, QMenu, QInputDialog, QSplitter, QToolButton, QButtonGroup, QListWidgetItem, QGridLayout, QFrame)
 
-VERSION = "2.5"
+VERSION = "2.6"
 PI = math.pi
 INK = '#14213d'
 rd = math.degrees
@@ -465,6 +465,16 @@ def draw_icon(p, n):
     elif n == 'eraser': path((4, 16), (12, 6), (20, 12), (12, 20), close=True); L(9, 19, 19, 19)
     elif n == 'bucket': path((5, 11), (11, 5), (18, 12), (12, 18), close=True); C_(19.5, 18, 2)
     elif n == 'dropper': R_(15, 3, 6, 4, 1.5); L(15, 7, 8, 14); C_(6.5, 17.5, 3)
+    elif n == 'flor':
+        for a in range(5): C_(12 + math.cos(-PI / 2 + a * 2 * PI / 5) * 5, 11 + math.sin(-PI / 2 + a * 2 * PI / 5) * 5, 3.4)
+        C_(12, 11, 2)
+    elif n == 'lua':
+        pp = QPainterPath(); pp.addEllipse(QPointF(11, 12), 8.5, 8.5); pp2 = QPainterPath(); pp2.addEllipse(QPointF(15.5, 9), 7, 7); p.setBrush(Qt.BrushStyle.NoBrush); p.drawPath(pp.subtracted(pp2))
+    elif n == 'raio': path((13, 2), (6, 13), (11, 13), (9, 22), (18, 10), (13, 10), close=True)
+    elif n == 'peixe': pp = QPainterPath(QPointF(9, 12)); pp.addEllipse(QPointF(10, 12), 7, 4.5); p.drawPath(pp); path((16, 12), (21, 7), (21, 17), close=True)
+    elif n == 'x': L(6, 6, 18, 18); L(18, 6, 6, 18)
+    elif n == 'check': path((4, 12.5), (9.5, 18), (20, 6.5))
+    elif n == 'folder': path((3, 7), (9, 7), (11, 9.5), (21, 9.5), (21, 19), (3, 19), close=True)
     elif n == 'scene': path((3, 19), (9, 9), (13, 15), (16, 11), (21, 19), close=True); C_(17, 6, 2)
     else: C_(12, 12, 8)
 
@@ -1548,6 +1558,124 @@ class Pad(QDialog):
         s.accept()
 
 
+# ================= catálogo de ícones: sistema (no código) + do usuário (icones.json) =================
+ICON_COL = '#c3c8d0'   # mesma cor dos ícones da interface
+ICON_SYS = [
+    ('Personagens', [('boneco', 'Boneco'), ('gato', 'Gato')]),
+    ('Objetos', [('bola', 'Bola'), ('caixa', 'Caixa'), ('balao', 'Balão de fala'), ('camera', 'Câmera')]),
+    ('Natureza', [('arvore', 'Árvore'), ('sol', 'Sol'), ('nuvem', 'Nuvem'), ('flor', 'Flor'), ('lua', 'Lua'), ('raio', 'Raio'), ('peixe', 'Peixe')]),
+    ('Símbolos', [('estrela', 'Estrela'), ('coracao', 'Coração'), ('plus', 'Mais'), ('check', 'Confirmar'), ('x', 'X'), ('folder', 'Pasta')]),
+]
+USER_CAT = 'Meus ícones'
+USER_ICONS = []   # {'id', 'name', 'cat', 'png'}
+
+
+def icons_path(): return os.path.join(data_dir(), 'icones.json')
+def load_user_icons():
+    USER_ICONS.clear()
+    try:
+        with open(icons_path(), encoding='utf-8') as f:
+            for it in json.load(f):
+                if isinstance(it, dict) and isinstance(it.get('png'), str) and not QImage.fromData(base64.b64decode(it['png'])).isNull():
+                    USER_ICONS.append({'id': int(it['id']), 'name': str(it.get('name', 'Ícone'))[:24], 'cat': str(it.get('cat') or USER_CAT)[:24], 'png': it['png']})
+    except (OSError, ValueError, KeyError, TypeError): pass
+def save_user_icons():
+    try:
+        with open(icons_path(), 'w', encoding='utf-8') as f: json.dump(USER_ICONS, f)
+    except OSError: pass
+def add_user_icon(name, png, cat=USER_CAT):
+    nid = max([i['id'] for i in USER_ICONS], default=0) + 1
+    USER_ICONS.append({'id': nid, 'name': name[:24] or 'Ícone', 'cat': cat, 'png': png}); save_user_icons(); return nid
+def render_icon(name, size=128):
+    """Ícone do sistema como PNG (mesmo traço e cor da interface)."""
+    im = QImage(size, size, QImage.Format.Format_ARGB32); im.fill(Qt.GlobalColor.transparent)
+    p = QPainter(im); p.setRenderHint(RH.Antialiasing); k = size / 32
+    p.translate(size / 2 - 12 * k, size / 2 - 12 * k); p.scale(k, k)
+    p.setPen(QPen(QColor(ICON_COL), 1.8, *PEN)); p.setBrush(Qt.BrushStyle.NoBrush); draw_icon(p, name); p.end()
+    return im
+def sys_name(key):
+    for _, items in ICON_SYS:
+        for k, nm in items:
+            if k == key: return nm
+    return key
+
+
+class IconPicker(QDialog):
+    """Biblioteca de ícones por categoria: sistema (com a cor da interface) e os que você criou ou importou."""
+    def __init__(s, parent):
+        super().__init__(parent); s.setWindowTitle('Ícones'); s.resize(700, 480); s.result_png = None; s.sel = None
+        v = QVBoxLayout(s); body = QHBoxLayout(); v.addLayout(body, 1)
+        s.cats = QListWidget(); s.cats.setFixedWidth(170); s.cats.currentRowChanged.connect(lambda _: s.fill()); body.addWidget(s.cats)
+        sc = QScrollArea(); sc.setWidgetResizable(True); s.grid_w = QWidget(); s.grid = QGridLayout(s.grid_w); s.grid.setSpacing(8); sc.setWidget(s.grid_w); body.addWidget(sc, 1)
+        bot = QHBoxLayout(); v.addLayout(bot)
+        s.lbl = QLabel(); s.lbl.setObjectName('muted'); bot.addWidget(s.lbl, 1)
+        for txt, ic, fn in (('Importar imagem…', 'folder', s.import_img), ('Desenhar…', 'edit', s.draw), ('Excluir', 'trash', s.delete)):
+            b = QPushButton(' ' + txt); b.setIcon(icon(ic, ICON_COL, '#ffffff')); b.clicked.connect(fn); bot.addWidget(b)
+            if txt == 'Excluir': s.bdel = b
+        ca = QPushButton('Cancelar'); ca.clicked.connect(s.reject); bot.addWidget(ca)
+        s.bok = QPushButton('Usar ícone'); s.bok.setObjectName('go'); s.bok.clicked.connect(s.accept_sel); bot.addWidget(s.bok)
+        s.refresh_cats(); s.bdel.setEnabled(False)
+    def cat_names(s):
+        names = [t for t, _ in ICON_SYS]
+        for it in USER_ICONS:
+            if it['cat'] not in names: names.append(it['cat'])
+        if USER_CAT not in names: names.append(USER_CAT)
+        return names
+    def refresh_cats(s, select=None):
+        s.cats.blockSignals(True); s.cats.clear()
+        for n in s.cat_names(): s.cats.addItem(n)
+        s.cats.blockSignals(False); s.cats.setCurrentRow(s.cat_names().index(select) if select in s.cat_names() else 0); s.fill()
+    def fill(s):
+        while s.grid.count():
+            w = s.grid.takeAt(0).widget()
+            if w: w.setParent(None); w.deleteLater()
+        cat = s.cats.currentItem().text() if s.cats.currentItem() else ''
+        items = []
+        for t, its in ICON_SYS:
+            if t == cat: items += [('s', k, nm, icon(k, ICON_COL, '#ffffff')) for k, nm in its]
+        for it in USER_ICONS:
+            if it['cat'] == cat:
+                pm = QPixmap.fromImage(qimg(it['png'])).scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                items.append(('u', it['id'], it['name'], QIcon(pm)))
+        for i, (kind, key, nm, ic) in enumerate(items):
+            b = QToolButton(); b.setObjectName('lib'); b.setIcon(ic); b.setIconSize(QSize(34, 34)); b.setText(nm[:12]); b.setToolTip(nm)
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon); b.setFixedSize(92, 78)
+            b.setProperty('ik', '%s:%s' % (kind, key)); b.clicked.connect(lambda _=0, k=kind, kk=key: s.select(k, kk))
+            s.grid.addWidget(b, i // 4, i % 4)
+        s.grid.setRowStretch(len(items) // 4 + 1, 1); s.grid.setColumnStretch(4, 1)
+        s.sel = None; s.bdel.setEnabled(False); s.lbl.setText('%d ícone(s) em "%s"' % (len(items), cat))
+    def select(s, kind, key):
+        s.sel = (kind, key); s.bdel.setEnabled(kind == 'u'); tag = '%s:%s' % (kind, key)
+        for b in s.grid_w.findChildren(QToolButton): b.setChecked(b.property('ik') == tag)
+    def accept_sel(s):
+        if not s.sel: return
+        kind, key = s.sel
+        if kind == 's': s.result_png = to_b64(render_icon(key))
+        else:
+            it = next((i for i in USER_ICONS if i['id'] == key), None)
+            if it: s.result_png = it['png']
+        if s.result_png: s.accept()
+    def import_img(s):
+        path = QFileDialog.getOpenFileName(s, 'Importar ícone', '', 'Imagens (*.png *.jpg *.jpeg *.bmp *.webp)')[0]
+        if not path: return
+        im = QImage(path)
+        if im.isNull(): QMessageBox.warning(s, 'Ícones', 'Não foi possível abrir essa imagem.'); return
+        side = min(im.width(), im.height()); cut = im.copy((im.width() - side) // 2, (im.height() - side) // 2, side, side)
+        png = to_b64(cut.scaled(128, 128, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        name, ok = QInputDialog.getText(s, 'Nome do ícone', 'Nome:', text=os.path.splitext(os.path.basename(path))[0][:24])
+        if ok: add_user_icon(name.strip() or 'Ícone', png); s.refresh_cats(USER_CAT)
+    def draw(s):
+        d = Pad(s)
+        if d.exec() and d.out is not None:
+            png = to_b64(d.out.scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            name, ok = QInputDialog.getText(s, 'Salvar ícone', 'Nome do ícone:', text='Meu ícone')
+            if ok: add_user_icon(name.strip() or 'Meu ícone', png); s.refresh_cats(USER_CAT)
+    def delete(s):
+        if not s.sel or s.sel[0] != 'u': return
+        if QMessageBox.question(s, 'Excluir ícone', 'Excluir este ícone da sua biblioteca?') != QMessageBox.StandardButton.Yes: return
+        USER_ICONS[:] = [i for i in USER_ICONS if i['id'] != s.sel[1]]; save_user_icons(); s.refresh_cats(s.cats.currentItem().text())
+
+
 class CharEditor(QDialog):
     def __init__(s, app, cid):
         super().__init__(app); s.app = app; s.cid = cid; s.new = cid is None; s.setWindowTitle('Construtor de personagem')
@@ -1564,16 +1692,19 @@ class CharEditor(QDialog):
         rw = QWidget(); r = QVBoxLayout(rw); sa = QScrollArea(); sa.setWidgetResizable(True); sa.setWidget(rw); sa.setFrameShape(QFrame.Shape.NoFrame)
         sa.setMinimumWidth(400); ro = QVBoxLayout(); ro.addWidget(sa, 1); h.addLayout(ro)
         s.ename = QLineEdit(name); s.ename.setMaxLength(16); r.addLayout(s.row('Nome', s.ename))
+        s.icon = None if s.new else CH[cid].get('icon')
+        ri = QHBoxLayout(); ri.setSpacing(6); lic = QLabel('Ícone'); lic.setObjectName('muted'); ri.addWidget(lic)
+        s.ibtn_ = QPushButton(' Escolher…'); s.ibtn_.setIcon(icon('folder')); s.ibtn_.setToolTip('Escolher um ícone da biblioteca ou importar uma imagem'); s.ibtn_.clicked.connect(s.pick_icon)
+        s.ibtn_d = QPushButton(' Desenhar…'); s.ibtn_d.setIcon(icon('edit')); s.ibtn_d.setToolTip('Desenhar um ícone e salvá-lo na biblioteca'); s.ibtn_d.clicked.connect(s.draw_icon)
+        s.ibtn_x = QPushButton(); s.ibtn_x.setObjectName('ic'); s.ibtn_x.setIcon(icon('x')); s.ibtn_x.setToolTip('Usar o ícone padrão'); s.ibtn_x.clicked.connect(s.clear_icon)
+        for w_ in (s.ibtn_, s.ibtn_d, s.ibtn_x): ri.addWidget(w_)
+        ri.addStretch(1); r.addLayout(ri)
         if s.new:
             s.etpl = QComboBox(); [s.etpl.addItem(a, b) for a, b in (('Humanoide', 'hum'), ('Quadrúpede', 'quad'), ('Só um osso', 'vazio'))]
             s.etpl.activated.connect(s.on_tpl); r.addLayout(s.row('Começar com', s.etpl))
         s.pl = QListWidget(); s.pl.setMaximumHeight(210); s.pl.currentRowChanged.connect(s.on_row); r.addWidget(s.pl)
         r.addLayout(s.btns((('+ Parte', s.add), ('Espelhar', s.mirror), ('Remover', s.remove))))
         r.addLayout(s.btns((('📁 Imagem do computador', s.import_img), ('✏️ Desenhar', s.draw_new))))
-        ri = QHBoxLayout(); ri.addWidget(QLabel('Ícone na biblioteca')); s.ibtn_ = QPushButton('Escolher imagem…'); s.ibtn_.clicked.connect(s.pick_icon)
-        s.ibtn_d = QPushButton('Desenhar…'); s.ibtn_d.clicked.connect(s.draw_icon); s.ibtn_x = QPushButton('Padrão'); s.ibtn_x.clicked.connect(s.clear_icon)
-        for w_ in (s.ibtn_, s.ibtn_d, s.ibtn_x): ri.addWidget(w_)
-        r.addLayout(ri); s.icon = None if s.new else CH[cid].get('icon')
         s.msg = QLabel(); s.msg.setWordWrap(True); r.addWidget(s.msg)
         s.pp = QWidget(); pv = QVBoxLayout(s.pp); pv.setContentsMargins(0, 0, 0, 0); r.addWidget(s.pp)
         s.fn = QLineEdit(); s.fn.setMaxLength(20); s.fn.textEdited.connect(lambda t: s.setp('n', t, True)); pv.addLayout(s.row('Nome da parte', s.fn))
@@ -1697,11 +1828,15 @@ class CharEditor(QDialog):
         s.icon = to_b64(cut.scaled(128, 128, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
         s.msg.setText('Ícone definido. Ele aparece na biblioteca depois de salvar.')
     def pick_icon(s):
-        path = QFileDialog.getOpenFileName(s, 'Ícone do personagem', '', 'Imagens (*.png *.jpg *.jpeg *.bmp *.webp)')[0]
-        if path: s.set_icon_from(QImage(path))
+        d = IconPicker(s)
+        if d.exec() and d.result_png:
+            s.icon = d.result_png; s.msg.setText('Ícone escolhido. Ele aparece na biblioteca depois de salvar.')
     def draw_icon(s):
         d = Pad(s)
-        if d.exec() and d.out is not None: s.set_icon_from(d.out)
+        if d.exec() and d.out is not None:
+            s.set_icon_from(d.out)
+            name, ok = QInputDialog.getText(s, 'Salvar ícone', 'Nome do ícone (ele fica salvo em "Meus ícones"):', text='Meu ícone')
+            if ok and s.icon: add_user_icon(name.strip() or 'Meu ícone', s.icon)
     def clear_icon(s): s.icon = None; s.msg.setText('Voltará ao ícone padrão ao salvar.')
     def pick_col(s):
         p = s.part(s.ksel); c = QColorDialog.getColor(QColor(p['c']), s)
@@ -1855,7 +1990,7 @@ def apply_theme(app):
 
 
 def main():
-    app = QApplication(sys.argv); apply_theme(app); load_chars()
+    app = QApplication(sys.argv); apply_theme(app); load_chars(); load_user_icons()
     w = Main(); w.show()
     if os.environ.get('MB_SMOKE'):
         app.processEvents(); sys.exit(smoke())
