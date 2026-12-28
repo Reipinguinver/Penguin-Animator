@@ -1,10 +1,9 @@
 # Mexe-Boneco
 
-Editor de animação 2D para Windows, inspirado no Draw Cartoons 2. Coloque bonecos, um gato articulado e objetos na cena,
-arraste as articulações, marque quadros-chave e o programa anima o movimento entre eles.
+Editor de animação 2D para Windows, inspirado por diversos animadores em Rig, Funciona basicamente movendo o personagem livre mente com as peças seguindo até o local da sua escolha, è um projeto feito com o auxilio da IA, Que dediquei uma boa parte do meu tempo, Sinta se livre para utilizar e criar videos a vontade, 
 
 ## Recursos
-- Boneco e gato articulados, mais bola, caixa, árvore, casa, sol, nuvem, estrela, coração e balão de fala
+- Uma variedade de objetos e personagens para uso livre (Recomendo criar o seu proprio enquanto os oficiais não estão prontos)
 - **Construtor de personagem**: monte o seu por partes e articulações, com linhas, ovais, retângulos, círculos com rosto,
   imagens do seu computador e desenhos feitos no próprio programa. Dá para editar depois de salvo
 - Quadros-chave com interpolação (linear, suave ou quique), pelo caminho mais curto entre os ângulos
@@ -12,16 +11,4 @@ arraste as articulações, marque quadros-chave e o programa anima o movimento e
 - Modelos prontos de movimento do boneco: andar, acenar e pular
 - Salvar e abrir projetos (`.mexe`) e exportar vídeo **MP4**
 - Os personagens que você cria ficam guardados em `%APPDATA%\MexeBoneco`
-
-## Como usar (sem instalar nada além do Python)
-1. Instale o Python em https://www.python.org/downloads/ e marque **Add python.exe to PATH**.
-2. Dê dois cliques em `iniciar.bat`. Na primeira vez ele baixa as dependências (alguns minutos).
-
-## Como gerar o .exe
-- **Na nuvem (GitHub):** envie estes arquivos para um repositório. Em *Actions*, o fluxo "Gerar executável do Windows"
-  roda sozinho a cada envio e cria o arquivo `MexeBoneco-Windows.zip` (aba *Artifacts*). Para publicar uma versão fixa,
-  crie uma *tag* começando com `v` (por exemplo `v1.0`); o zip aparece em *Releases*.
-- **No seu computador:** dê dois cliques em `gerar_exe.bat`. O programa fica em `dist\MexeBoneco\MexeBoneco.exe`.
-
-O Windows pode mostrar "O Windows protegeu o seu computador" na primeira vez, porque o programa não é assinado.
-Clique em *Mais informações* e depois em *Executar assim mesmo*.
+  
